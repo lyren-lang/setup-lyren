@@ -2,7 +2,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { GitHubApi, GitHubCheckRun, GitHubCommit, GitHubRelease } from '../src/github.js';
+import type {
+  GitHubApi,
+  GitHubCheckRun,
+  GitHubCommit,
+  GitHubRelease,
+  GitHubWorkflowRun,
+} from '../src/github.js';
 import { detectPlatform, type ReleaseAsset } from '../src/platform.js';
 import {
   checksAllPassed,
@@ -58,6 +64,7 @@ class FakeGitHubApi implements GitHubApi {
   latestStable: GitHubRelease | undefined;
   commits = new Map<string, GitHubCommit>();
   branchCommits = new Map<string, GitHubCommit[]>();
+  workflowRuns = new Map<string, GitHubWorkflowRun[]>();
   checkRuns = new Map<string, GitHubCheckRun[]>();
   tagCommits = new Map<string, string>();
 
@@ -80,6 +87,10 @@ class FakeGitHubApi implements GitHubApi {
 
   async listCommits(branch: string): Promise<GitHubCommit[]> {
     return this.branchCommits.get(branch) ?? [];
+  }
+
+  async listSuccessfulWorkflowRuns(branch: string): Promise<GitHubWorkflowRun[]> {
+    return this.workflowRuns.get(branch) ?? [];
   }
 
   async getCheckRuns(commitSha: string): Promise<GitHubCheckRun[]> {
@@ -299,6 +310,36 @@ describe('resolveLyrenSpec', () => {
 
     expect(spec.commit).toBe(COMMIT_B);
     expect(spec.installMethod).toBe('source');
+  });
+
+  it('finds passing commit via successful workflow runs when recent commits are failing', async () => {
+    const api = new FakeGitHubApi();
+    api.branchCommits.set('main', [{ sha: COMMIT_C }]);
+    api.checkRuns.set(COMMIT_C, [
+      { name: 'check', status: 'completed', conclusion: 'failure', app: { slug: 'github-actions' } },
+    ]);
+    api.workflowRuns.set('main', [
+      { head_sha: COMMIT_A, status: 'completed', conclusion: 'success' },
+    ]);
+    api.checkRuns.set(COMMIT_A, [
+      { name: 'check', status: 'completed', conclusion: 'success', app: { slug: 'github-actions' } },
+      { name: 'bootstrap', status: 'completed', conclusion: 'success', app: { slug: 'github-actions' } },
+      { name: 'native', status: 'completed', conclusion: 'success', app: { slug: 'github-actions' } },
+    ]);
+    api.releases = [makeRelease('nightly-2026-12-31.244', COMMIT_A)];
+
+    const spec = await resolveLyrenSpec({
+      version: 'main',
+      versionFile: '',
+      requireChecks: 'true',
+      installMethod: 'auto',
+      platform: detectPlatform('linux', 'x64'),
+      api,
+    });
+
+    expect(spec.commit).toBe(COMMIT_A);
+    expect(spec.version).toBe('nightly-2026-12-31.244');
+    expect(spec.installMethod).toBe('release');
   });
 
   it('resolves exact 64-char SHA-256 commit SHA', async () => {

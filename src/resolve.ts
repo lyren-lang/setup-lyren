@@ -185,19 +185,24 @@ async function findReleaseForCommit(
   platform: PlatformInfo,
 ): Promise<{ release: GitHubRelease; asset: { archive: ReleaseAsset; checksum?: ReleaseAsset } } | undefined> {
   const normalized = commitSha.toLowerCase();
-  const releases = await api.listReleases(50, 1);
-  for (const release of releases) {
-    if (release.draft) {
-      continue;
+  for (let page = 1; page <= 2; page++) {
+    const releases = await api.listReleases(100, page);
+    for (const release of releases) {
+      if (release.draft) {
+        continue;
+      }
+      const bodyCommit = extractCommitFromReleaseBody(release.body);
+      const targetCommit = release.target_commitish.toLowerCase();
+      if (bodyCommit !== normalized && targetCommit !== normalized) {
+        continue;
+      }
+      const asset = findReleaseAsset(release.assets, platform);
+      if (asset) {
+        return { release, asset };
+      }
     }
-    const bodyCommit = extractCommitFromReleaseBody(release.body);
-    const targetCommit = release.target_commitish.toLowerCase();
-    if (bodyCommit !== normalized && targetCommit !== normalized) {
-      continue;
-    }
-    const asset = findReleaseAsset(release.assets, platform);
-    if (asset) {
-      return { release, asset };
+    if (releases.length < 100) {
+      break;
     }
   }
   return undefined;
@@ -279,16 +284,52 @@ async function resolveBranchCommit(
   log(
     `Searching '${branch}' in ${api.repository} for the newest commit passing checks: ${requiredChecks.join(', ')}`,
   );
-  const commits = await api.listCommits(branch, 100);
-  for (const commit of commits) {
-    const runs = await api.getCheckRuns(commit.sha);
+  const checked = new Set<string>();
+  const tryCommit = async (sha: string): Promise<string | undefined> => {
+    const normalized = sha.toLowerCase();
+    if (checked.has(normalized)) {
+      return undefined;
+    }
+    checked.add(normalized);
+    const runs = await api.getCheckRuns(normalized);
     if (checksAllPassed(runs, requiredChecks)) {
-      log(`Selected passing commit ${commit.sha} on '${branch}'.`);
-      return commit.sha.toLowerCase();
+      log(`Selected passing commit ${normalized} on '${branch}'.`);
+      return normalized;
+    }
+    return undefined;
+  };
+
+  // First check the newest commits on the branch (fast when recent CI is green).
+  const commits = await api.listCommits(branch, 100);
+  const recentLimit = Math.min(commits.length, 15);
+  for (let i = 0; i < recentLimit; i++) {
+    const hit = await tryCommit(commits[i]!.sha);
+    if (hit) {
+      return hit;
     }
   }
+
+  // Next consult successful GitHub Actions workflow runs on this branch, which
+  // quickly finds the latest passing commit even when >100 newer commits exist.
+  const workflowRuns = await api.listSuccessfulWorkflowRuns(branch);
+  for (const run of workflowRuns) {
+    const hit = await tryCommit(run.head_sha);
+    if (hit) {
+      return hit;
+    }
+  }
+
+  // Finally scan remaining commits from the initial 100-commit window.
+  for (let i = recentLimit; i < commits.length; i++) {
+    const hit = await tryCommit(commits[i]!.sha);
+    if (hit) {
+      return hit;
+    }
+  }
+
   throw new Error(
-    `No commit in the latest ${commits.length} commits of '${branch}' passed all required checks: ${requiredChecks.join(', ')}.`,
+    `No commit on '${branch}' passed all required checks (${requiredChecks.join(', ')}) ` +
+      `within the latest ${commits.length} commits and ${workflowRuns.length} successful workflow runs.`,
   );
 }
 

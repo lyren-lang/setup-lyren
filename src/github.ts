@@ -60,6 +60,17 @@ export class GitHubHttpError extends Error {
   }
 }
 
+export interface GitHubWorkflowRun {
+  head_sha: string;
+  path?: string;
+  status: string | null;
+  conclusion: string | null;
+}
+
+export interface GitHubWorkflowRunsResponse {
+  workflow_runs: GitHubWorkflowRun[];
+}
+
 export interface GitHubApi {
   readonly repository: string;
   listReleases(perPage?: number, page?: number): Promise<GitHubRelease[]>;
@@ -67,6 +78,7 @@ export interface GitHubApi {
   getReleaseByTag(tag: string): Promise<GitHubRelease | undefined>;
   getCommit(ref: string): Promise<GitHubCommit | undefined>;
   listCommits(branch: string, perPage?: number): Promise<GitHubCommit[]>;
+  listSuccessfulWorkflowRuns(branch: string): Promise<GitHubWorkflowRun[]>;
   getCheckRuns(commitSha: string): Promise<GitHubCheckRun[]>;
   getTagCommitSha(tag: string): Promise<string | undefined>;
   downloadReleaseAsset(asset: ReleaseAsset, destPath: string): Promise<void>;
@@ -188,6 +200,37 @@ export class GitHubClient implements GitHubApi {
       `/repos/${this.repository}/commits?sha=${encodeURIComponent(branch)}&per_page=${perPage}`,
     );
     return commits ?? [];
+  }
+
+  async listSuccessfulWorkflowRuns(branch: string): Promise<GitHubWorkflowRun[]> {
+    const runs: GitHubWorkflowRun[] = [];
+    const seen = new Set<string>();
+
+    const checkYml = await this.requestJson<GitHubWorkflowRunsResponse>(
+      `/repos/${this.repository}/actions/workflows/check.yml/runs?branch=${encodeURIComponent(branch)}&status=success&per_page=20`,
+      true,
+    );
+    for (const run of checkYml?.workflow_runs ?? []) {
+      const sha = run.head_sha.toLowerCase();
+      if (!seen.has(sha)) {
+        seen.add(sha);
+        runs.push(run);
+      }
+    }
+
+    const general = await this.requestJson<GitHubWorkflowRunsResponse>(
+      `/repos/${this.repository}/actions/runs?branch=${encodeURIComponent(branch)}&status=success&per_page=30`,
+      true,
+    );
+    for (const run of general?.workflow_runs ?? []) {
+      const sha = run.head_sha.toLowerCase();
+      if (!seen.has(sha)) {
+        seen.add(sha);
+        runs.push(run);
+      }
+    }
+
+    return runs;
   }
 
   async getCheckRuns(commitSha: string): Promise<GitHubCheckRun[]> {

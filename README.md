@@ -12,7 +12,7 @@ GitHub Action to install the [Lyren](https://github.com/lyren-lang/lyren) toolch
 
 ```yaml
 steps:
-  - uses: actions/checkout@v4
+  - uses: actions/checkout@v7
   - uses: lyren-lang/setup-lyren@v1
   - run: lyr check
 ```
@@ -21,7 +21,7 @@ steps:
 
 ```yaml
 steps:
-  - uses: actions/checkout@v4
+  - uses: actions/checkout@v7
   - uses: lyren-lang/setup-lyren@v1
     with:
       version: main
@@ -66,7 +66,7 @@ Set `add-to-path: false` on a second step to keep both toolchains isolated and p
 
 ```yaml
 steps:
-  - uses: actions/checkout@v4
+  - uses: actions/checkout@v7
 
   - id: baseline
     uses: lyren-lang/setup-lyren@v1
