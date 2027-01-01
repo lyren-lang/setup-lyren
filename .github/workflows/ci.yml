@@ -1,0 +1,168 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  unit:
+    name: Unit tests & bundle freshness
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Verify dist/index.js is up to date
+        run: git diff --exit-code dist/
+
+  integration-linux:
+    name: Integration (Linux x86-64)
+    needs: unit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install default (latest nightly)
+        id: nightly
+        uses: ./
+
+      - name: Verify nightly lyr builds and runs a project
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "version=${{ steps.nightly.outputs.version }}"
+          echo "commit=${{ steps.nightly.outputs.commit }}"
+          echo "lyr-path=${{ steps.nightly.outputs.lyr-path }}"
+          echo "method=${{ steps.nightly.outputs.install-method }}"
+          test "${{ steps.nightly.outputs.install-method }}" = "release"
+          test -n "${{ steps.nightly.outputs.commit }}"
+          which lyr
+          work=$(mktemp -d)
+          cd "$work"
+          lyr new hello
+          cd hello
+          lyr check
+          lyr build
+          lyr run | grep -Fx 'Hello, hello!'
+
+      - name: Install pinned release tag (isolated side-by-side)
+        id: pinned
+        uses: ./
+        with:
+          version: nightly-2026-12-31.99
+          add-to-path: false
+
+      - name: Verify pinned release and side-by-side path
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${{ steps.pinned.outputs.version }}" = "nightly-2026-12-31.99"
+          test "${{ steps.pinned.outputs.commit }}" = "b9e4db814cd3dd826eddd6d2fec33a0957dfd1ad6610ea9ee4318d1030066443"
+          test "${{ steps.pinned.outputs.install-method }}" = "release"
+          "${{ steps.pinned.outputs.lyr-path }}" --help > /dev/null
+
+      - name: Verify version-file and local cache reuse
+        id: from_file
+        shell: bash
+        run: |
+          printf '# pinned version\nnightly-2026-12-31.99\n' > "$RUNNER_TEMP/.lyren-version"
+
+      - name: Install via version-file
+        id: version_file_step
+        uses: ./
+        with:
+          version-file: ${{ runner.temp }}/.lyren-version
+          add-to-path: false
+
+      - name: Verify version-file output and cache hit
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${{ steps.version_file_step.outputs.version }}" = "nightly-2026-12-31.99"
+          test "${{ steps.version_file_step.outputs.cache-hit }}" = "true"
+
+      - name: Install latest green main (require-checks)
+        id: main_green
+        uses: ./
+        with:
+          version: main
+          require-checks: true
+          add-to-path: false
+
+      - name: Verify green main build works
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "green main version=${{ steps.main_green.outputs.version }}"
+          echo "green main commit=${{ steps.main_green.outputs.commit }}"
+          echo "green main method=${{ steps.main_green.outputs.install-method }}"
+          test -n "${{ steps.main_green.outputs.commit }}"
+          "${{ steps.main_green.outputs.lyr-path }}" --help > /dev/null
+
+      - name: Install latest main (auto)
+        id: main_tip
+        uses: ./
+        with:
+          version: main
+
+      - name: Verify main build works
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "main version=${{ steps.main_tip.outputs.version }}"
+          echo "main commit=${{ steps.main_tip.outputs.commit }}"
+          echo "main method=${{ steps.main_tip.outputs.install-method }}"
+          test -n "${{ steps.main_tip.outputs.commit }}"
+          work=$(mktemp -d)
+          cd "$work"
+          "${{ steps.main_tip.outputs.lyr-path }}" new main_app
+          cd main_app
+          "${{ steps.main_tip.outputs.lyr-path }}" run | grep -Fx 'Hello, main_app!'
+
+  integration-macos:
+    name: Integration (macOS Apple silicon)
+    needs: unit
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install latest main on macOS (source bootstrap fallback)
+        id: main_mac
+        uses: ./
+        with:
+          version: main
+
+      - name: Verify macOS lyr builds and runs a project
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "version=${{ steps.main_mac.outputs.version }}"
+          echo "commit=${{ steps.main_mac.outputs.commit }}"
+          echo "lyr-path=${{ steps.main_mac.outputs.lyr-path }}"
+          echo "method=${{ steps.main_mac.outputs.install-method }}"
+          test -n "${{ steps.main_mac.outputs.commit }}"
+          work=$(mktemp -d)
+          cd "$work"
+          lyr new mac_app
+          cd mac_app
+          lyr check
+          lyr build
+          lyr run | grep -Fx 'Hello, mac_app!'

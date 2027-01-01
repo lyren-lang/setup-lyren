@@ -1,0 +1,30 @@
+{
+  "name": "setup-lyren",
+  "version": "1.0.0",
+  "description": "GitHub Action to install the Lyren toolchain (lyr)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lyren-lang/setup-lyren.git"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node24 --format=cjs --minify --outfile=dist/index.js",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "dependencies": {
+    "@actions/cache": "^6.3.0",
+    "@actions/core": "^3.0.1",
+    "@actions/exec": "^3.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.8.0",
+    "vitest": "^5.1.2"
+  }
+}

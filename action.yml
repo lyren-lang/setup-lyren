@@ -1,0 +1,84 @@
+name: Setup Lyren
+description: Install the Lyren toolchain (lyr) from a release, nightly build, main branch, or exact commit SHA
+author: lyren-lang
+
+branding:
+  icon: terminal
+  color: blue
+
+inputs:
+  version:
+    description: >-
+      Lyren version to install. Supports 'nightly' (latest nightly release),
+      'main' (latest commit on the main branch), 'latest' (latest stable
+      release, falling back to nightly), a release tag (e.g.
+      'nightly-2026-12-31.99' or 'v0.1.0'), a commit SHA (40 or 64 hex chars,
+      or unambiguous prefix), or a branch/ref name. Defaults to 'nightly' when
+      neither 'version' nor 'version-file' is set.
+    required: false
+    default: ''
+  version-file:
+    description: >-
+      Path to a file containing the Lyren version, tag, or commit SHA (e.g.
+      '.lyren-version'). Cannot be combined with an explicit 'version' input.
+    required: false
+    default: ''
+  require-checks:
+    description: >-
+      When 'version' resolves a branch (such as 'main'), pick the newest commit
+      whose GitHub Actions check runs all succeeded. Pass 'true' for the
+      default checks ('check,bootstrap,native') or a comma-separated list of
+      check-run names.
+    required: false
+    default: 'false'
+  install-method:
+    description: >-
+      Installation method: 'auto' (use prebuilt release archive when available
+      for this platform, otherwise build from source), 'release' (require a
+      prebuilt release archive), or 'source' (always build from source with
+      .x/boot.sh).
+    required: false
+    default: 'auto'
+  cache:
+    description: Cache the installed Lyren toolchain across workflow runs.
+    required: false
+    default: 'true'
+  add-to-path:
+    description: >-
+      Add the directory containing 'lyr' to PATH. Set to 'false' to install
+      multiple versions side by side (for example baseline vs candidate
+      benchmarks) and consume outputs.lyr-path directly.
+    required: false
+    default: 'true'
+  verify-checksum:
+    description: >-
+      Verify the SHA-256 digest of downloaded release archives against their
+      .sha256 sidecar asset.
+    required: false
+    default: 'true'
+  repository:
+    description: GitHub repository providing Lyren releases and source archives.
+    required: false
+    default: 'lyren-lang/lyren'
+  token:
+    description: GitHub token used for API requests.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  version:
+    description: Resolved Lyren version (release tag or commit SHA).
+  commit:
+    description: Resolved full Git commit SHA of the installed Lyren toolchain.
+  lyr-path:
+    description: Absolute path to the installed 'lyr' executable.
+  bin-dir:
+    description: Absolute path to the directory containing 'lyr'.
+  install-method:
+    description: Actual installation method used ('release' or 'source').
+  cache-hit:
+    description: Whether the toolchain was restored from cache ('true' or 'false').
+
+runs:
+  using: node24
+  main: dist/index.js
